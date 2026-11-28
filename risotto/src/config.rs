@@ -4,18 +4,34 @@ use clap_verbosity_flag::{InfoLevel, Verbosity};
 use futures::future::try_join_all;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::net::lookup_host;
+use uuid::Uuid;
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
+    pub collector: CollectorConfig,
     pub bmp: BMPConfig,
     pub kafka: KafkaConfig,
-    pub curation: CurationConfig,
+}
+
+/// Identity of this collector, stamped on every message.
+#[derive(Debug, Clone)]
+pub struct CollectorConfig {
+    /// Stable name of the collector instance.
+    pub name: String,
+    /// This run of the collector (UUIDv7), new at every start.
+    pub id: Uuid,
 }
 
 #[derive(Debug, Clone)]
 pub struct BMPConfig {
     pub host: SocketAddr,
+    /// Close each BMP session after this age (plus jitter), so that the router
+    /// re-sends its full table in a new session. None: sessions are never closed.
+    pub session_max_age: Option<Duration>,
+    /// Random extra age, up to this value, so that routers do not all renew at once.
+    pub session_max_age_jitter: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -30,23 +46,30 @@ pub struct KafkaConfig {
     pub message_max_bytes: usize,
     pub message_timeout_ms: usize,
     pub batch_wait_time: u64,
-    pub batch_wait_interval: u64,
     pub mpsc_buffer_size: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct CurationConfig {
-    pub enabled: bool,
-    pub state_path: String,
-    pub state_save_interval: u64,
 }
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Risotto BGP Monitoring Protocol (BMP) collector", long_about = None)]
 pub struct Cli {
+    /// Name of this collector instance, stable across restarts (one per Risotto
+    /// instance when several collectors write to the same database)
+    #[arg(long, default_value = "risotto")]
+    pub collector_name: String,
+
     /// BMP listener address (IP or FQDN)
     #[arg(long, default_value = "0.0.0.0:4000")]
     pub bmp_address: String,
+
+    /// Close each BMP session after this many seconds (0: never), so that the router
+    /// re-sends its full table in a new session (e.g. 86400 for a daily renewal)
+    #[arg(long, default_value_t = 0)]
+    pub bmp_session_max_age: u64,
+
+    /// Random extra age of a session before its renewal, up to this many seconds,
+    /// so that routers do not all renew at once
+    #[arg(long, default_value_t = 0)]
+    pub bmp_session_max_age_jitter: u64,
 
     /// Kafka brokers (comma-separated list of address:port)
     #[arg(long, value_delimiter(','), default_value = "localhost:9092")]
@@ -57,7 +80,7 @@ pub struct Cli {
     pub kafka_disable: bool,
 
     /// Kafka producer topic
-    #[arg(long, default_value = "risotto-updates")]
+    #[arg(long, default_value = "risotto")]
     pub kafka_topic: String,
 
     /// Kafka Authentication Protocol (e.g., PLAINTEXT, SASL_PLAINTEXT)
@@ -88,10 +111,6 @@ pub struct Cli {
     #[arg(long, default_value_t = 1000)]
     pub kafka_batch_wait_time: u64,
 
-    /// Kafka producer batch wait interval (ms)
-    #[arg(long, default_value_t = 100)]
-    pub kafka_batch_wait_interval: u64,
-
     /// Kafka MPSC bufer size
     #[arg(long, default_value_t = 100000)]
     pub kafka_mpsc_buffer_size: usize,
@@ -99,19 +118,6 @@ pub struct Cli {
     /// Metrics listener address (IP or FQDN) for Prometheus endpoint
     #[arg(long, default_value = "0.0.0.0:8080")]
     pub metrics_address: String,
-
-    /// Disable curation (deduplication and synthetic withdraws)
-    /// When disabled, all BMP updates are forwarded as-is without state tracking
-    #[arg(long)]
-    pub curation_disable: bool,
-
-    /// Path to save curation state file
-    #[arg(long, default_value = "state.bin")]
-    pub curation_state_path: String,
-
-    /// Interval (in seconds) to save curation state to disk
-    #[arg(long, default_value_t = 10)]
-    pub curation_state_interval: u64,
 
     /// Set the verbosity level
     #[command(flatten)]
@@ -143,14 +149,12 @@ fn set_metrics(metrics_address: SocketAddr) {
         "Total number of Kafka messages produced"
     );
 
-    // State metrics
-    metrics::describe_counter!("risotto_state_dump_total", "Total number of state dumps");
-    metrics::describe_counter!(
-        "risotto_state_dump_duration_seconds",
-        "Duration of state dump in seconds"
-    );
+    // Session metrics
     metrics::describe_gauge!("risotto_peer_established", "Peer established for a router");
-    metrics::describe_gauge!("risotto_state_updates", "Number of updates in the state");
+    metrics::describe_counter!(
+        "risotto_bmp_session_renewals_total",
+        "Total number of BMP sessions closed by the collector for renewal"
+    );
 
     // Statistics metrics
     metrics::describe_counter!(
@@ -158,12 +162,12 @@ fn set_metrics(metrics_address: SocketAddr) {
         "Total number of BMP messages received"
     );
     metrics::describe_counter!(
-        "risotto_rx_updates_total",
-        "Total number of updates received"
+        "risotto_bmp_decode_errors_total",
+        "Total number of BMP messages that could not be decoded"
     );
     metrics::describe_counter!(
-        "risotto_tx_updates_total",
-        "Total number of updates transmitted"
+        "risotto_rx_updates_total",
+        "Total number of prefix updates received (one per prefix of a Route Monitoring message)"
     );
 }
 
@@ -203,7 +207,16 @@ pub async fn configure() -> Result<AppConfig> {
     set_metrics(metrics_addr);
 
     Ok(AppConfig {
-        bmp: BMPConfig { host: bmp_addr },
+        collector: CollectorConfig {
+            name: cli.collector_name,
+            id: Uuid::now_v7(),
+        },
+        bmp: BMPConfig {
+            host: bmp_addr,
+            session_max_age: (cli.bmp_session_max_age > 0)
+                .then(|| Duration::from_secs(cli.bmp_session_max_age)),
+            session_max_age_jitter: Duration::from_secs(cli.bmp_session_max_age_jitter),
+        },
         kafka: KafkaConfig {
             disable: cli.kafka_disable,
             brokers: resolved_kafka_brokers,
@@ -215,13 +228,7 @@ pub async fn configure() -> Result<AppConfig> {
             message_max_bytes: cli.kafka_message_max_bytes,
             message_timeout_ms: cli.kafka_message_timeout_ms,
             batch_wait_time: cli.kafka_batch_wait_time,
-            batch_wait_interval: cli.kafka_batch_wait_interval,
             mpsc_buffer_size: cli.kafka_mpsc_buffer_size,
-        },
-        curation: CurationConfig {
-            enabled: !cli.curation_disable,
-            state_path: cli.curation_state_path,
-            state_save_interval: cli.curation_state_interval,
         },
     })
 }

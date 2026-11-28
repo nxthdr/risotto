@@ -1,0 +1,118 @@
+# Real-router scenarios (BIRD, GoBGP) for the routing state views (state.sql).
+set -u
+FAIL=0
+DIR=$(cd "$(dirname "$0")" && pwd)
+. "$DIR/lib.sh"
+cd "$DIR/../.."
+R30="toIPv6('::ffff:10.0.0.30')"; R40="toIPv6('::ffff:10.0.0.40')"; R20="toIPv6('::ffff:10.0.0.20')"
+bird() { docker exec integration-$1-1 birdc $2 $3 >/dev/null; }
+state() { q "SELECT router_addr, peer_addr, is_post_policy, prefix_addr, prefix_len, as_path, next_hop, stale FROM bmp.rib_current ORDER BY ALL FORMAT TSV" | cksum; }
+check_views() {
+  for r in $(q "SELECT DISTINCT router_addr FROM bmp.rib_current"); do
+    a=$(q "SELECT count(), sum(cityHash64(peer_addr, prefix_addr, stale, refreshing)) FROM bmp.rib_current WHERE router_addr = toIPv6('$r')")
+    b=$(q "SELECT count(), sum(cityHash64(peer_addr, prefix_addr, stale, refreshing)) FROM bmp.rib_router(router = '$r', peer = '::')")
+    [ "$a" = "$b" ] || { echo "  FAIL  rib_router disagrees for $r: [$a] vs [$b]"; FAIL=1; }
+  done
+  local H="count(), sum(cityHash64(router_addr, peer_addr, prefix_addr, stale, refreshing))"
+  for p in $(q "SELECT DISTINCT concat(toString(prefix_addr), '|', toString(prefix_len)) FROM bmp.rib_current"); do
+    a=$(q "SELECT $H FROM bmp.rib_current WHERE prefix_addr = toIPv6('${p%|*}') AND prefix_len = ${p#*|}")
+    b=$(q "SELECT $H FROM bmp.rib_prefix(prefix = '${p%|*}', len = ${p#*|})")
+    [ "$a" = "$b" ] || { echo "  FAIL  rib_prefix disagrees for $p: [$a] vs [$b]"; FAIL=1; }
+  done
+  for s in $(q "SELECT DISTINCT source_asn FROM bmp.rib_current"); do
+    a=$(q "SELECT $H FROM bmp.rib_current WHERE source_asn = $s")
+    b=$(q "SELECT $H FROM bmp.rib_source_asn(asn = $s)")
+    [ "$a" = "$b" ] || { echo "  FAIL  rib_source_asn disagrees for $s: [$a] vs [$b]"; FAIL=1; }
+  done
+}
+# The logs expire: the state only depends on bmp.rib and the lifecycle tables
+expire() {
+  check_views
+  local before; before=$(state)
+  for t in updates peer_events sessions end_of_ribs; do q "ALTER TABLE bmp.$t DELETE WHERE time_inserted_ns < now64(9) SETTINGS mutations_sync = 2"; done
+  [ "$(state)" = "$before" ] && echo "  logs expired: state unchanged ok" || { echo "  FAIL  EXPIRE CHANGED STATE"; FAIL=1; snap "after expire"; }
+}
+ok() { "$@" || { FAIL=1; return 1; }; }
+
+wait_for "SELECT count() = 8 FROM bmp.rib_current"; snap "S0 baseline"
+expire
+
+echo "### S1 announce/withdraw on GoBGP"
+docker exec integration-gobgp10-1 gobgp global rib add 172.16.10.0/24 -a ipv4 >/dev/null
+ok wait_for "SELECT count() = 2 FROM bmp.rib_current WHERE router_addr = $R20" && echo "announce: ok"
+expire
+docker exec integration-gobgp10-1 gobgp global rib del 172.16.10.0/24 -a ipv4 >/dev/null
+ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr = $R20" && echo "withdraw: ok"
+
+echo "### S2 BGP peer down/up"
+bird bird30 disable Uplink
+ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr IN ($R30, $R40)" && echo "peer down withdraws: ok"
+expire
+bird bird30 enable Uplink
+ok wait_for "SELECT count() = 8 FROM bmp.rib_current" && echo "peer up restores: ok"
+expire
+
+echo "### S3 router closes BMP session"
+bird bird30 disable bmp1
+ok wait_for "SELECT count() = 4 AND min(stale) FROM bmp.rib_current WHERE router_addr = $R30" && echo "kept and stale: ok"
+expire
+
+echo "### S4 peer down while unobserved, then reconnect"
+bird bird30 disable Uplink
+ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr = $R40" && echo "observed side withdrawn: ok"
+bird bird30 enable bmp1
+ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr = $R30" && echo "superseded by new session: ok"
+bird bird30 enable Uplink
+ok wait_for "SELECT count() = 8 AND max(stale) = 0 FROM bmp.rib_current" && echo "restored: ok"
+expire
+
+echo "### S5 router crash"
+docker kill integration-bird40-1 >/dev/null
+ok wait_for "SELECT count() = 4 AND min(stale) FROM bmp.rib_current WHERE router_addr = $R40" && echo "kept and stale: ok"
+expire
+docker start integration-bird40-1 >/dev/null
+ok wait_for "SELECT count() = 8 AND max(stale) = 0 FROM bmp.rib_current" && echo "restored: ok"
+
+docker exec integration-gobgp10-1 gobgp global rib add 172.16.10.0/24 -a ipv4 >/dev/null
+ok wait_for "SELECT count() = 10 AND max(stale) = 0 FROM bmp.rib_current"
+expire
+
+echo "### S6 Risotto graceful restart"
+docker compose restart risotto >/dev/null 2>&1
+ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
+expire
+
+echo "### S7 Risotto crash"
+docker kill integration-risotto-1 >/dev/null; docker start integration-risotto-1 >/dev/null
+ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
+expire
+
+echo "### S8 session renewal every ~20 s: no dip, no change"
+RISOTTO_SESSION_MAX_AGE=20 RISOTTO_SESSION_MAX_AGE_JITTER=5 docker compose up -d risotto >/dev/null 2>&1
+# Recreating Risotto is a collector restart: wait for the BIRD sessions of the new run
+RUN="(SELECT argMax(collector_id, started_ns) FROM bmp.rib_collector_runs)"
+ok wait_for "SELECT uniqExact(router_addr) = 2 FROM bmp.rib_router_sessions WHERE collector_id = $RUN"
+# (compose may start the container twice): let the restart settle, then wait for the dump
+sleep 20
+ok wait_for "SELECT uniqExact(router_addr) = 2 FROM bmp.rib_router_sessions WHERE collector_id = $RUN"
+ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 AND countIf(refreshing) = 0 FROM bmp.rib_current"
+expected=$(q "SELECT countIf(NOT stale), countIf(stale) FROM bmp.rib_current")
+bad=0; n=0
+start=$(date +%s)
+while [ $(( $(date +%s) - start )) -lt 90 ]; do
+  got=$(q "SELECT countIf(NOT stale), countIf(stale) FROM bmp.rib_current")
+  n=$((n + 1)); [ "$got" = "$expected" ] || { bad=$((bad + 1)); echo "  sample differs: [$got]"; }
+  sleep 1
+done
+renewals=$(q "SELECT count() FROM bmp.sessions WHERE has(information.value, 'session renewal')")
+echo "  $renewals renewals, $n samples, $bad differing"
+[ "$bad" = 0 ] && [ "$renewals" -ge 4 ] && echo "renewal without dip: ok" || { echo "  FAIL  renewal"; FAIL=1; }
+check_views
+q "SELECT 'rib partitions', uniqExact(partition), 'rows', sum(rows) FROM system.parts WHERE active AND database = 'bmp' AND table = 'rib' FORMAT TSV"
+
+echo "### drops"
+q "SELECT 'sessions with losses', count() FROM bmp.drops WHERE lost > 0 FORMAT TSV"
+snap "final"
+q "SELECT 'consumer exceptions', length(exceptions.text) FROM system.kafka_consumers"
+[ $FAIL = 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
+exit $FAIL
