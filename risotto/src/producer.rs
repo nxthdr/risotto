@@ -9,10 +9,14 @@ use tracing::{debug, error, trace};
 
 use risotto_lib::event::Event;
 
-use crate::config::KafkaConfig;
+use crate::config::{CollectorConfig, KafkaConfig};
 use crate::serializer::serialize_event;
 
-pub async fn handle(config: &KafkaConfig, mut rx: Receiver<Event>) -> Result<()> {
+pub async fn handle(
+    config: &KafkaConfig,
+    collector: &CollectorConfig,
+    mut rx: Receiver<Event>,
+) -> Result<()> {
     if config.disable {
         debug!("producer disabled");
         while rx.recv().await.is_some() {
@@ -40,7 +44,7 @@ pub async fn handle(config: &KafkaConfig, mut rx: Receiver<Event>) -> Result<()>
                 };
                 trace!("{:?}", event);
 
-                let message = serialize_event(&event);
+                let message = serialize_event(&event, collector);
                 if !batch.is_empty() && batch.len() + message.len() > config.message_max_bytes {
                     send(&producer, config, &mut batch, &mut n_events).await;
                 }

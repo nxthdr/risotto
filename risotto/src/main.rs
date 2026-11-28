@@ -20,7 +20,12 @@ use crate::config::{configure, AppConfig};
 /// Maximum time to close the BMP sessions and flush the events on shutdown.
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(8);
 
-async fn bmp_handler(listener: TcpListener, tx: Sender<Event>, guard: ShutdownGuard) {
+async fn bmp_handler(
+    cfg: Arc<AppConfig>,
+    listener: TcpListener,
+    tx: Sender<Event>,
+    guard: ShutdownGuard,
+) {
     loop {
         let (mut bmp_stream, _) = tokio::select! {
             connection = listener.accept() => match connection {
@@ -34,11 +39,12 @@ async fn bmp_handler(listener: TcpListener, tx: Sender<Event>, guard: ShutdownGu
             _ = guard.cancelled() => return,
         };
         let tx = tx.clone();
+        let cfg = cfg.clone();
 
         // Each connection holds a shutdown guard, so that the collector waits for
         // its synthetic Termination to be emitted before exiting
         guard.spawn_task_fn(move |guard| async move {
-            if let Err(err) = bmp::handle(&mut bmp_stream, tx, guard).await {
+            if let Err(err) = bmp::handle(&mut bmp_stream, tx, guard, &cfg.bmp).await {
                 error!("Error handling BMP connection: {}", err);
             }
         });
@@ -46,8 +52,7 @@ async fn bmp_handler(listener: TcpListener, tx: Sender<Event>, guard: ShutdownGu
 }
 
 async fn producer_handler(cfg: Arc<AppConfig>, rx: Receiver<Event>) {
-    let kafka_config = cfg.kafka.clone();
-    if let Err(err) = producer::handle(&kafka_config, rx).await {
+    if let Err(err) = producer::handle(&cfg.kafka, &cfg.collector, rx).await {
         error!("Error handling Kafka producer: {}", err);
     }
 }
@@ -73,7 +78,12 @@ async fn main() -> Result<()> {
     // Sessions established before this point (by a previous run) are over
     tx.send(risotto_lib::collector_start(Utc::now())).await?;
 
-    shutdown.spawn_task_fn(move |guard| bmp_handler(listener, tx, guard));
+    info!(
+        "collector {} run {} started",
+        cfg.collector.name, cfg.collector.id
+    );
+    let bmp_cfg = cfg.clone();
+    shutdown.spawn_task_fn(move |guard| bmp_handler(bmp_cfg, listener, tx, guard));
 
     tokio::select! {
         result = shutdown.shutdown_with_limit(SHUTDOWN_LIMIT) => match result {

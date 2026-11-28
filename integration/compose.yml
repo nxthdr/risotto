@@ -50,7 +50,8 @@ services:
   # Pipeline
   risotto:
     build: ..
-    command: -v --kafka-brokers=10.0.0.100:9092
+    # RISOTTO_SESSION_MAX_AGE (seconds) enables the session renewal, e.g. for tests
+    command: -v --kafka-brokers=10.0.0.100:9092 --bmp-session-max-age=${RISOTTO_SESSION_MAX_AGE:-0} --bmp-session-max-age-jitter=${RISOTTO_SESSION_MAX_AGE_JITTER:-0}
     ports:
       - "8080:8080"
     networks:

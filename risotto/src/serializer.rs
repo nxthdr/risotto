@@ -8,6 +8,7 @@ use risotto_lib::event::{
     StatsReport,
 };
 
+use crate::config::CollectorConfig;
 use crate::message_capnp::{information_tlv, message, open_message, peer_header};
 
 pub fn serialize_ip_addr(ip: IpAddr) -> Vec<u8> {
@@ -21,7 +22,8 @@ fn nanos(time: DateTime<Utc>) -> u64 {
     time.timestamp_nanos_opt().unwrap_or_default() as u64
 }
 
-pub fn serialize_event(event: &Event) -> Vec<u8> {
+/// Serialize an event, stamped with the collector identity.
+pub fn serialize_event(event: &Event, collector: &CollectorConfig) -> Vec<u8> {
     let mut builder = Builder::new_default();
     {
         let mut m = builder.init_root::<message::Builder>();
@@ -30,6 +32,11 @@ pub fn serialize_event(event: &Event) -> Vec<u8> {
         m.set_router_port(event.router_port);
         m.set_session_start_ns(nanos(event.session_start));
         m.set_sequence(event.sequence);
+        if !event.session_id.is_nil() {
+            m.set_session_id(event.session_id.as_bytes());
+        }
+        m.set_collector_name(collector.name.as_str());
+        m.set_collector_id(collector.id.as_bytes());
         m.set_synthetic(event.synthetic);
         m.set_message_type(event.body.message_type() as u8);
 
@@ -222,6 +229,7 @@ mod tests {
     use capnp::message::ReaderOptions;
     use risotto_lib::event::{PeerDown, Termination};
     use std::net::Ipv4Addr;
+    use uuid::Uuid;
 
     fn header() -> PeerHeader {
         PeerHeader {
@@ -243,9 +251,17 @@ mod tests {
             router_addr: "192.0.1.1".parse().unwrap(),
             router_port: 4000,
             session_start: DateTime::from_timestamp(1_700_000_000, 5).unwrap(),
+            session_id: Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001),
             sequence: 42,
             synthetic: false,
             body,
+        }
+    }
+
+    fn collector() -> CollectorConfig {
+        CollectorConfig {
+            name: "risotto-test".to_string(),
+            id: Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0002),
         }
     }
 
@@ -255,21 +271,30 @@ mod tests {
 
     #[test]
     fn peer_down_round_trip() {
-        let bytes = serialize_event(&event(EventBody::PeerDown(
-            header(),
-            PeerDown {
-                reason: 3,
-                data: vec![1, 2],
-                notification: Some((6, 2)),
-                fsm_event_code: None,
-            },
-        )));
+        let bytes = serialize_event(
+            &event(EventBody::PeerDown(
+                header(),
+                PeerDown {
+                    reason: 3,
+                    data: vec![1, 2],
+                    notification: Some((6, 2)),
+                    fsm_event_code: None,
+                },
+            )),
+            &collector(),
+        );
         let reader = read(&bytes);
         let m = reader.get_root::<message::Reader>().unwrap();
 
         assert_eq!(m.get_message_type(), 2);
         assert_eq!(m.get_session_start_ns(), 1_700_000_000_000_000_005);
         assert_eq!(m.get_sequence(), 42);
+        assert_eq!(
+            m.get_session_id().unwrap(),
+            Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001).as_bytes()
+        );
+        assert_eq!(m.get_collector_name().unwrap(), "risotto-test");
+        assert_eq!(m.get_collector_id().unwrap(), collector().id.as_bytes());
         assert_eq!(
             m.get_router_addr().unwrap(),
             serialize_ip_addr("192.0.1.1".parse().unwrap())
@@ -292,7 +317,7 @@ mod tests {
             information: vec![],
         }));
         e.synthetic = true;
-        let bytes = serialize_event(&e);
+        let bytes = serialize_event(&e, &collector());
         let reader = read(&bytes);
         let m = reader.get_root::<message::Reader>().unwrap();
 
@@ -300,5 +325,18 @@ mod tests {
         assert!(m.get_synthetic());
         assert!(!m.has_peer_header());
         assert_eq!(m.get_termination().unwrap().get_reason(), 1);
+    }
+
+    #[test]
+    fn collector_start_has_no_session() {
+        let start =
+            risotto_lib::collector_start(DateTime::from_timestamp(1_700_000_000, 0).unwrap());
+        let bytes = serialize_event(&start, &collector());
+        let reader = read(&bytes);
+        let m = reader.get_root::<message::Reader>().unwrap();
+
+        assert_eq!(m.get_message_type(), 255);
+        assert!(!m.has_session_id());
+        assert_eq!(m.get_collector_id().unwrap(), collector().id.as_bytes());
     }
 }

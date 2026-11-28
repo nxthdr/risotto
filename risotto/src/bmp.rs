@@ -1,31 +1,48 @@
 use anyhow::Result;
 use bytes::Bytes;
 use metrics::{counter, gauge};
+use rand::Rng;
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::Sender;
 use tokio_graceful::ShutdownGuard;
-use tracing::{debug, error, trace};
+use tracing::{debug, error, info, trace};
 
 use risotto_lib::event::{Event, EventBody, SessionEnd};
 use risotto_lib::BmpSession;
 
-/// Handle a BMP connection until it ends or the collector shuts down, then emit
-/// a synthetic Termination event if the router did not send one.
-pub async fn handle(stream: &mut TcpStream, tx: Sender<Event>, guard: ShutdownGuard) -> Result<()> {
-    let socket = stream.peer_addr()?;
-    debug!("{}: session established", socket);
+use crate::config::BMPConfig;
 
+/// Handle a BMP connection until it ends, the collector shuts down or the session
+/// reaches its maximum age, then emit a synthetic Termination event if the router
+/// did not send one. Dropping the connection makes the router reconnect and re-send
+/// its full table in a new session.
+pub async fn handle(
+    stream: &mut TcpStream,
+    tx: Sender<Event>,
+    guard: ShutdownGuard,
+    config: &BMPConfig,
+) -> Result<()> {
+    let socket = stream.peer_addr()?;
     let mut session = BmpSession::new(socket);
     let mut peers = HashSet::new();
+    debug!("{}: session {} established", socket, session.id());
 
+    let max_age = session_max_age(config);
     let (result, end) = tokio::select! {
         result = read_messages(stream, socket, &mut session, &mut peers, &tx) => {
             (result, SessionEnd::ConnectionClosed)
         }
         _ = guard.cancelled() => (Ok(()), SessionEnd::CollectorShutdown),
+        _ = renewal(max_age) => {
+            info!("{}: renewing session {} after {:?}", socket, session.id(), max_age.unwrap_or_default());
+            counter!("risotto_bmp_session_renewals_total", "router" => socket.ip().to_string())
+                .increment(1);
+            (Ok(()), SessionEnd::Renewal)
+        }
     };
 
     if let Some(event) = session.close(end) {
@@ -39,6 +56,26 @@ pub async fn handle(stream: &mut TcpStream, tx: Sender<Event>, guard: ShutdownGu
 
     debug!("{}: session finished", socket);
     result
+}
+
+/// Age at which this session is renewed: the maximum age plus a random jitter.
+fn session_max_age(config: &BMPConfig) -> Option<Duration> {
+    let max_age = config.session_max_age?;
+    let jitter = config.session_max_age_jitter.as_millis() as u64;
+    let extra = if jitter > 0 {
+        rand::rng().random_range(0..=jitter)
+    } else {
+        0
+    };
+    Some(max_age + Duration::from_millis(extra))
+}
+
+/// Completes when the session reaches its maximum age, never if it has none.
+async fn renewal(max_age: Option<Duration>) {
+    match max_age {
+        Some(age) => tokio::time::sleep(age).await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn read_messages(

@@ -7,7 +7,7 @@ CREATE DATABASE IF NOT EXISTS bmp;
 -- Unset bodies are read as default values. IP addresses inside nested structs are
 -- read as FixedString(16) (an unset address is 0 bytes, which IPv6 rejects) and cast
 -- to IPv6 in the materialized views.
-CREATE TABLE bmp.from_kafka
+CREATE TABLE IF NOT EXISTS bmp.from_kafka
 (
     timeReceivedNs   UInt64,
     routerAddr       IPv6,
@@ -16,6 +16,10 @@ CREATE TABLE bmp.from_kafka
     synthetic        Bool,
     messageType      UInt8,
     sequence         UInt64,
+    -- UUIDs are 16 bytes (Data), converted in the materialized views
+    sessionId        String,
+    collectorName    String,
+    collectorId      String,
 
     peerHeader Tuple(
         peerType          UInt8,
@@ -104,7 +108,7 @@ SETTINGS
     kafka_max_rows_per_message = 1048576;
 
 -- Route Monitoring: one row per prefix update
-CREATE TABLE bmp.updates
+CREATE TABLE IF NOT EXISTS bmp.updates
 (
     date                 Date,
     time_inserted_ns     DateTime64(9),
@@ -112,6 +116,9 @@ CREATE TABLE bmp.updates
     time_bmp_header_ns   DateTime64(9),
     session_start_ns     DateTime64(9),
     sequence             UInt64,
+    session_id           UUID,
+    collector_name       LowCardinality(String),
+    collector_id         UUID,
 
     router_addr          IPv6,
     router_port          UInt16,
@@ -157,7 +164,7 @@ ORDER BY (time_received_ns, router_addr, peer_addr, prefix_addr, prefix_len)
 PARTITION BY date
 TTL date + INTERVAL 7 DAY DELETE;
 
-CREATE MATERIALIZED VIEW bmp.updates_mv TO bmp.updates AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS bmp.updates_mv TO bmp.updates AS
 SELECT
     toDate(fromUnixTimestamp64Nano(toInt64(timeReceivedNs))) AS date,
     now64(9) AS time_inserted_ns,
@@ -165,6 +172,9 @@ SELECT
     fromUnixTimestamp64Nano(toInt64(peerHeader.timestampNs)) AS time_bmp_header_ns,
     fromUnixTimestamp64Nano(toInt64(sessionStartNs)) AS session_start_ns,
     sequence,
+    toUUID(UUIDNumToString(toFixedString(sessionId, 16))) AS session_id,
+    collectorName AS collector_name,
+    toUUID(UUIDNumToString(toFixedString(collectorId, 16))) AS collector_id,
 
     routerAddr AS router_addr,
     routerPort AS router_port,
@@ -207,7 +217,7 @@ WHERE messageType = 0 AND endOfRib.afi = 0;
 
 -- End-of-RIB markers (RFC 4724): the table dump of a peer's RIB view
 -- (pre/post-policy, Adj-RIB-In/Out) and address family is complete.
-CREATE TABLE bmp.end_of_ribs
+CREATE TABLE IF NOT EXISTS bmp.end_of_ribs
 (
     date                Date,
     time_inserted_ns    DateTime64(9),
@@ -215,6 +225,9 @@ CREATE TABLE bmp.end_of_ribs
     time_bmp_header_ns  DateTime64(9),
     session_start_ns    DateTime64(9),
     sequence            UInt64,
+    session_id          UUID,
+    collector_name      LowCardinality(String),
+    collector_id        UUID,
 
     router_addr         IPv6,
     router_port         UInt16,
@@ -234,7 +247,7 @@ ORDER BY (time_received_ns, router_addr, peer_addr)
 PARTITION BY date
 TTL date + INTERVAL 7 DAY DELETE;
 
-CREATE MATERIALIZED VIEW bmp.end_of_ribs_mv TO bmp.end_of_ribs AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS bmp.end_of_ribs_mv TO bmp.end_of_ribs AS
 SELECT
     toDate(fromUnixTimestamp64Nano(toInt64(timeReceivedNs))) AS date,
     now64(9) AS time_inserted_ns,
@@ -242,6 +255,9 @@ SELECT
     fromUnixTimestamp64Nano(toInt64(peerHeader.timestampNs)) AS time_bmp_header_ns,
     fromUnixTimestamp64Nano(toInt64(sessionStartNs)) AS session_start_ns,
     sequence,
+    toUUID(UUIDNumToString(toFixedString(sessionId, 16))) AS session_id,
+    collectorName AS collector_name,
+    toUUID(UUIDNumToString(toFixedString(collectorId, 16))) AS collector_id,
 
     routerAddr AS router_addr,
     routerPort AS router_port,
@@ -259,7 +275,7 @@ FROM bmp.from_kafka
 WHERE messageType = 0 AND endOfRib.afi != 0;
 
 -- Peer Up and Peer Down notifications.
-CREATE TABLE bmp.peer_events
+CREATE TABLE IF NOT EXISTS bmp.peer_events
 (
     date                  Date,
     time_inserted_ns      DateTime64(9),
@@ -267,6 +283,9 @@ CREATE TABLE bmp.peer_events
     time_bmp_header_ns    DateTime64(9),
     session_start_ns      DateTime64(9),
     sequence              UInt64,
+    session_id            UUID,
+    collector_name        LowCardinality(String),
+    collector_id          UUID,
 
     router_addr           IPv6,
     router_port           UInt16,
@@ -300,7 +319,7 @@ ORDER BY (router_addr, peer_addr, time_received_ns)
 PARTITION BY date
 TTL date + INTERVAL 7 DAY DELETE;
 
-CREATE MATERIALIZED VIEW bmp.peer_events_mv TO bmp.peer_events AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS bmp.peer_events_mv TO bmp.peer_events AS
 SELECT
     toDate(fromUnixTimestamp64Nano(toInt64(timeReceivedNs))) AS date,
     now64(9) AS time_inserted_ns,
@@ -308,6 +327,9 @@ SELECT
     fromUnixTimestamp64Nano(toInt64(peerHeader.timestampNs)) AS time_bmp_header_ns,
     fromUnixTimestamp64Nano(toInt64(sessionStartNs)) AS session_start_ns,
     sequence,
+    toUUID(UUIDNumToString(toFixedString(sessionId, 16))) AS session_id,
+    collectorName AS collector_name,
+    toUUID(UUIDNumToString(toFixedString(collectorId, 16))) AS collector_id,
 
     routerAddr AS router_addr,
     routerPort AS router_port,
@@ -338,17 +360,21 @@ WHERE messageType IN (2, 3);
 
 -- Initiation and Termination messages: start and end of BMP sessions.
 -- A synthetic Termination is emitted by Risotto when a session ends without a
--- Termination message; its information says why ('connection closed' or
--- 'collector shutdown'). Risotto also records when it starts (`collector_start`,
--- no router): sessions established before it are over, even without Termination
--- (e.g. when the collector crashed).
-CREATE TABLE bmp.sessions
+-- Termination message; its information says why ('connection closed', 'collector
+-- shutdown' or 'session renewal'). Risotto also records when it starts
+-- (`collector_start`, no router, no session): the sessions of an earlier run of the
+-- same collector (same `collector_name`, other `collector_id`) are over, even without
+-- Termination (e.g. when the collector crashed).
+CREATE TABLE IF NOT EXISTS bmp.sessions
 (
     date                Date,
     time_inserted_ns    DateTime64(9),
     time_received_ns    DateTime64(9),
     session_start_ns    DateTime64(9),
     sequence            UInt64,
+    session_id          UUID,
+    collector_name      LowCardinality(String),
+    collector_id        UUID,
 
     router_addr         IPv6,
     router_port         UInt16,
@@ -363,13 +389,16 @@ ORDER BY (router_addr, time_received_ns)
 PARTITION BY date
 TTL date + INTERVAL 7 DAY DELETE;
 
-CREATE MATERIALIZED VIEW bmp.sessions_mv TO bmp.sessions AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS bmp.sessions_mv TO bmp.sessions AS
 SELECT
     toDate(fromUnixTimestamp64Nano(toInt64(timeReceivedNs))) AS date,
     now64(9) AS time_inserted_ns,
     fromUnixTimestamp64Nano(toInt64(timeReceivedNs)) AS time_received_ns,
     fromUnixTimestamp64Nano(toInt64(sessionStartNs)) AS session_start_ns,
     sequence,
+    toUUID(UUIDNumToString(toFixedString(sessionId, 16))) AS session_id,
+    collectorName AS collector_name,
+    toUUID(UUIDNumToString(toFixedString(collectorId, 16))) AS collector_id,
 
     routerAddr AS router_addr,
     routerPort AS router_port,
@@ -382,7 +411,7 @@ FROM bmp.from_kafka
 WHERE messageType IN (4, 5, 255);
 
 -- Statistics Reports: one row per counter
-CREATE TABLE bmp.stats
+CREATE TABLE IF NOT EXISTS bmp.stats
 (
     date                Date,
     time_inserted_ns    DateTime64(9),
@@ -390,6 +419,9 @@ CREATE TABLE bmp.stats
     time_bmp_header_ns  DateTime64(9),
     session_start_ns    DateTime64(9),
     sequence            UInt64,
+    session_id          UUID,
+    collector_name      LowCardinality(String),
+    collector_id        UUID,
 
     router_addr         IPv6,
     router_port         UInt16,
@@ -409,7 +441,7 @@ ORDER BY (router_addr, peer_addr, stat_type, time_received_ns)
 PARTITION BY date
 TTL date + INTERVAL 7 DAY DELETE;
 
-CREATE MATERIALIZED VIEW bmp.stats_mv TO bmp.stats AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS bmp.stats_mv TO bmp.stats AS
 SELECT
     toDate(fromUnixTimestamp64Nano(toInt64(timeReceivedNs))) AS date,
     now64(9) AS time_inserted_ns,
@@ -417,6 +449,9 @@ SELECT
     fromUnixTimestamp64Nano(toInt64(peerHeader.timestampNs)) AS time_bmp_header_ns,
     fromUnixTimestamp64Nano(toInt64(sessionStartNs)) AS session_start_ns,
     sequence,
+    toUUID(UUIDNumToString(toFixedString(sessionId, 16))) AS session_id,
+    collectorName AS collector_name,
+    toUUID(UUIDNumToString(toFixedString(collectorId, 16))) AS collector_id,
 
     routerAddr AS router_addr,
     routerPort AS router_port,
@@ -433,3 +468,27 @@ SELECT
 FROM bmp.from_kafka
 ARRAY JOIN statsReport.counters AS counter
 WHERE messageType = 1;
+
+-- Lost events: every event carries its position in its BMP session (`sequence`), a
+-- gap means events were lost between Risotto and ClickHouse (e.g. a Kafka message that
+-- could not be delivered). The bounds are the first and last positions still stored
+-- (the tables keep 7 days), so losses at the very end of a session do not show. Route
+-- Mirroring events are not stored and count as lost.
+CREATE VIEW IF NOT EXISTS bmp.events AS
+SELECT collector_name, collector_id, router_addr, session_id, session_start_ns, sequence, time_received_ns FROM bmp.updates
+UNION ALL SELECT collector_name, collector_id, router_addr, session_id, session_start_ns, sequence, time_received_ns FROM bmp.end_of_ribs
+UNION ALL SELECT collector_name, collector_id, router_addr, session_id, session_start_ns, sequence, time_received_ns FROM bmp.peer_events
+UNION ALL SELECT collector_name, collector_id, router_addr, session_id, session_start_ns, sequence, time_received_ns FROM bmp.sessions
+UNION ALL SELECT collector_name, collector_id, router_addr, session_id, session_start_ns, sequence, time_received_ns FROM bmp.stats;
+
+CREATE VIEW IF NOT EXISTS bmp.drops AS
+SELECT
+    collector_name, router_addr, session_id,
+    any(session_start_ns) AS session_start_ns,
+    max(time_received_ns) AS last_seen,
+    max(sequence) - min(sequence) + 1 AS expected,
+    uniqExact(sequence) AS received,
+    expected - received AS lost
+FROM bmp.events
+WHERE session_id != toUUID('00000000-0000-0000-0000-000000000000')
+GROUP BY collector_name, router_addr, session_id;

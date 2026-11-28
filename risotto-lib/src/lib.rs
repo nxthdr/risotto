@@ -11,3 +11,4 @@ pub mod session;
 
 pub use event::{Event, EventBody, MessageType};
 pub use session::{collector_start, decode_bmp_message, BmpSession};
+pub use uuid::Uuid;

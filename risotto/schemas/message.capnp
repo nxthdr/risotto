@@ -18,6 +18,10 @@ struct Message {
     sequence            @13 :UInt64;   # position in the session, a gap means lost messages
     endOfRib            @14 :EndOfRib; # End-of-RIB marker (RFC 4724): messageType 0,
                                        # with this body instead of routeMonitoring
+    sessionId           @15 :Data;     # BMP session identifier (UUIDv7, 16 bytes),
+                                       # empty for CollectorStart
+    collectorName       @16 :Text;     # name of the collector instance (stable across restarts)
+    collectorId         @17 :Data;     # run of the collector (UUIDv7, 16 bytes), new at every start
 
     peerHeader          @6  :PeerHeader;   # null for Initiation and Termination
 

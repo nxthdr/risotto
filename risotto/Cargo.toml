@@ -21,11 +21,13 @@ clap-verbosity-flag = {version = "3.0.2", features = ["tracing"]}
 futures = "0.3.31"
 metrics = "0.24.1"
 metrics-exporter-prometheus = "0.18.0"
+rand = "0.9"
 rdkafka = "0.39.0"
 risotto-lib = { path = "../risotto-lib", version = "0.7.0" }
 tokio = { version = "1.42.0", features = ["full"] }
 tokio-graceful = "0.2.2"
 tracing = "0.1.41"
+uuid = { version = "1.18", features = ["v7"] }
 tracing-subscriber = {version= "0.3.19", features = ["fmt", "env-filter"]}
 
 [build-dependencies]

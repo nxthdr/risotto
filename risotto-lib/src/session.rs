@@ -10,6 +10,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
+use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::event::*;
 use crate::route_monitoring::{decode_route_monitoring, end_of_rib_family, map_to_ipv6};
@@ -32,6 +33,7 @@ pub struct BmpSession {
     router_addr: IpAddr,
     router_port: u16,
     start: DateTime<Utc>,
+    id: Uuid,
     /// Sequence number of the next event.
     sequence: u64,
     terminated: bool,
@@ -51,6 +53,7 @@ impl BmpSession {
             router_addr: map_to_ipv6(router.ip()),
             router_port: router.port(),
             start,
+            id: new_session_id(start),
             sequence: 0,
             terminated: false,
             dumps: HashMap::new(),
@@ -59,6 +62,11 @@ impl BmpSession {
 
     pub fn start(&self) -> DateTime<Utc> {
         self.start
+    }
+
+    /// Identifier of the session (UUIDv7 whose timestamp is the session start).
+    pub fn id(&self) -> Uuid {
+        self.id
     }
 
     /// Decode one raw BMP message into events.
@@ -175,6 +183,7 @@ impl BmpSession {
             router_addr: self.router_addr,
             router_port: self.router_port,
             session_start: self.start,
+            session_id: self.id,
             sequence,
             synthetic,
             body,
@@ -189,6 +198,7 @@ pub fn collector_start(time: DateTime<Utc>) -> Event {
         router_addr: IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
         router_port: 0,
         session_start: time,
+        session_id: Uuid::nil(),
         sequence: 0,
         synthetic: true,
         body: EventBody::CollectorStart,
@@ -199,6 +209,16 @@ pub fn collector_start(time: DateTime<Utc>) -> Event {
 /// Prefer [`BmpSession`] for collectors, which also tracks session termination.
 pub fn decode_bmp_message(router: SocketAddr, bytes: &mut Bytes) -> Result<Vec<Event>> {
     BmpSession::new(router).decode(bytes)
+}
+
+/// A UUIDv7 carrying the session start time (millisecond precision) and random bits.
+fn new_session_id(start: DateTime<Utc>) -> Uuid {
+    let secs = start.timestamp().max(0) as u64;
+    Uuid::new_v7(Timestamp::from_unix(
+        NoContext,
+        secs,
+        start.timestamp_subsec_nanos(),
+    ))
 }
 
 fn peer_key(header: &PeerHeader) -> PeerKey {

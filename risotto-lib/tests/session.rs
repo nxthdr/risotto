@@ -400,4 +400,31 @@ fn collector_start_has_no_router() {
     assert!(event.synthetic);
     assert!(event.body.peer_header().is_none());
     assert_eq!(event.session_start, time);
+    assert!(event.session_id.is_nil());
+}
+
+#[test]
+fn session_id_is_a_uuidv7_of_the_session_start() {
+    let first = session();
+    let second = session();
+    assert_eq!(first.id().get_version_num(), 7);
+    let (secs, _) = first.id().get_timestamp().unwrap().to_unix();
+    assert_eq!(secs, 1_700_000_000);
+    // Two sessions starting at the same time still have distinct identifiers
+    assert_ne!(first.id(), second.id());
+
+    let mut session = first;
+    let event = session.close(SessionEnd::ConnectionClosed).unwrap();
+    assert_eq!(event.session_id, session.id());
+}
+
+#[test]
+fn renewal_is_a_synthetic_termination() {
+    let mut session = session();
+    let event = session.close(SessionEnd::Renewal).unwrap();
+    assert!(event.synthetic);
+    let EventBody::Termination(termination) = &event.body else {
+        panic!("expected a Termination event");
+    };
+    assert_eq!(termination.information[0].value, "session renewal");
 }

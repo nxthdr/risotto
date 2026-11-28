@@ -4,17 +4,34 @@ use clap_verbosity_flag::{InfoLevel, Verbosity};
 use futures::future::try_join_all;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::net::lookup_host;
+use uuid::Uuid;
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
+    pub collector: CollectorConfig,
     pub bmp: BMPConfig,
     pub kafka: KafkaConfig,
+}
+
+/// Identity of this collector, stamped on every message.
+#[derive(Debug, Clone)]
+pub struct CollectorConfig {
+    /// Stable name of the collector instance.
+    pub name: String,
+    /// This run of the collector (UUIDv7), new at every start.
+    pub id: Uuid,
 }
 
 #[derive(Debug, Clone)]
 pub struct BMPConfig {
     pub host: SocketAddr,
+    /// Close each BMP session after this age (plus jitter), so that the router
+    /// re-sends its full table in a new session. None: sessions are never closed.
+    pub session_max_age: Option<Duration>,
+    /// Random extra age, up to this value, so that routers do not all renew at once.
+    pub session_max_age_jitter: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -35,9 +52,24 @@ pub struct KafkaConfig {
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Risotto BGP Monitoring Protocol (BMP) collector", long_about = None)]
 pub struct Cli {
+    /// Name of this collector instance, stable across restarts (one per Risotto
+    /// instance when several collectors write to the same database)
+    #[arg(long, default_value = "risotto")]
+    pub collector_name: String,
+
     /// BMP listener address (IP or FQDN)
     #[arg(long, default_value = "0.0.0.0:4000")]
     pub bmp_address: String,
+
+    /// Close each BMP session after this many seconds (0: never), so that the router
+    /// re-sends its full table in a new session (e.g. 86400 for a daily renewal)
+    #[arg(long, default_value_t = 0)]
+    pub bmp_session_max_age: u64,
+
+    /// Random extra age of a session before its renewal, up to this many seconds,
+    /// so that routers do not all renew at once
+    #[arg(long, default_value_t = 0)]
+    pub bmp_session_max_age_jitter: u64,
 
     /// Kafka brokers (comma-separated list of address:port)
     #[arg(long, value_delimiter(','), default_value = "localhost:9092")]
@@ -119,6 +151,10 @@ fn set_metrics(metrics_address: SocketAddr) {
 
     // Session metrics
     metrics::describe_gauge!("risotto_peer_established", "Peer established for a router");
+    metrics::describe_counter!(
+        "risotto_bmp_session_renewals_total",
+        "Total number of BMP sessions closed by the collector for renewal"
+    );
 
     // Statistics metrics
     metrics::describe_counter!(
@@ -171,7 +207,16 @@ pub async fn configure() -> Result<AppConfig> {
     set_metrics(metrics_addr);
 
     Ok(AppConfig {
-        bmp: BMPConfig { host: bmp_addr },
+        collector: CollectorConfig {
+            name: cli.collector_name,
+            id: Uuid::now_v7(),
+        },
+        bmp: BMPConfig {
+            host: bmp_addr,
+            session_max_age: (cli.bmp_session_max_age > 0)
+                .then(|| Duration::from_secs(cli.bmp_session_max_age)),
+            session_max_age_jitter: Duration::from_secs(cli.bmp_session_max_age_jitter),
+        },
         kafka: KafkaConfig {
             disable: cli.kafka_disable,
             brokers: resolved_kafka_brokers,
