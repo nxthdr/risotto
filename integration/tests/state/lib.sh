@@ -31,20 +31,22 @@ expect_lines() {
 # Address without the IPv4-mapped prefix
 A="replaceOne(toString(%s),'::ffff:','')"
 a() { printf "$A" "$1"; }
-# Routes of the state, one line each: router peer peer_asn pre|post prefix as_path next_hop origin communities
+# The RIB of a route: Adj-RIB-In pre- or post-policy, or Loc-RIB (RFC 9069, peer type 3)
+RIB="if(peer_type = 3, 'loc-rib', if(is_post_policy, 'post', 'pre'))"
+# Routes of the state, one line each: router peer peer_asn pre|post|loc-rib prefix as_path next_hop origin communities
 # (IPv6 next hops are Docker-assigned: only their presence is checked)
 rib_rows() {
-  q "SELECT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), toString(peer_asn), if(is_post_policy, 'post', 'pre'),
+  q "SELECT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), toString(peer_asn), $RIB,
        concat($(a prefix_addr), '/', toString(prefix_len)), toString(as_path),
        if(afi = 2, if(next_hop = toIPv6('::'), 'none', 'v6'), $(a next_hop)), origin, toString(communities), if(stale, 'stale', 'current'))
      FROM bmp.rib_current WHERE ${1:-1} FORMAT TSV"
 }
-# Route Monitoring rows logged since $1 (Loc-RIB left out), one line each:
-# router peer pre|post prefix announce|withdraw as_path
+# Route Monitoring rows logged since $1, one line each:
+# router peer pre|post|loc-rib prefix announce|withdraw as_path
 log_rows() {
-  q "SELECT DISTINCT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), if(is_post_policy, 'post', 'pre'),
+  q "SELECT DISTINCT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), $RIB,
        concat($(a prefix_addr), '/', toString(prefix_len)), if(announced, 'announce', 'withdraw'), toString(as_path))
-     FROM bmp.updates WHERE time_received_ns >= '$1' AND peer_addr != toIPv6('::ffff:0.0.0.0') AND ${2:-1} FORMAT TSV"
+     FROM bmp.updates WHERE time_received_ns >= '$1' AND ${2:-1} FORMAT TSV"
 }
 # Peer Up/Down events logged since $1, one line each: router peer peer_asn event
 peer_rows() {

@@ -4,7 +4,7 @@ FAIL=0
 DIR=$(cd "$(dirname "$0")" && pwd)
 . "$DIR/lib.sh"
 cd "$DIR/../.."
-R30="toIPv6('::ffff:10.0.0.30')"; R40="toIPv6('::ffff:10.0.0.40')"; R20="toIPv6('::ffff:10.0.0.20')"
+R30="toIPv6('::ffff:10.0.0.30')"; R40="toIPv6('::ffff:10.0.0.40')"; R20="toIPv6('::ffff:10.0.0.20')"; R10="toIPv6('::ffff:10.0.0.10')"
 bird() { docker exec integration-$1-1 birdc $2 $3 >/dev/null; }
 state() { q "SELECT router_addr, peer_addr, is_post_policy, prefix_addr, prefix_len, as_path, next_hop, stale FROM bmp.rib_current ORDER BY ALL FORMAT TSV" | cksum; }
 check_views() {
@@ -55,22 +55,30 @@ expire
 echo "### S1 announce/withdraw on GoBGP"
 t0=$(now)
 docker exec integration-gobgp10-1 gobgp global rib add 172.16.10.0/24 -a ipv4 >/dev/null
-ok wait_for "SELECT count() = 2 FROM bmp.rib_current WHERE router_addr = $R20" && echo "announce: ok"
-ok expect_lines "announced route" 'rib_rows "router_addr = $R20"' "
+ok wait_for "SELECT count() = 4 FROM bmp.rib_current WHERE router_addr IN ($R10, $R20)" && echo "announce: ok"
+# GoBGP also reports its Loc-RIB (RFC 9069): gobgp10 has the route as a local one
+# (no BGP neighbor sent it), gobgp20 as its best path, learned from gobgp10
+GOBGP_ROUTES="
+10.0.0.10 0.0.0.0 65010 loc-rib 172.16.10.0/24 [] 0.0.0.0 INCOMPLETE [] current
 10.0.0.20 10.0.0.10 65010 pre 172.16.10.0/24 [65010] 10.0.0.10 INCOMPLETE [] current
-10.0.0.20 10.0.0.10 65010 post 172.16.10.0/24 [65010] 10.0.0.10 INCOMPLETE [] current"
-ok expect_lines "BIRD routes untouched" 'rib_rows "router_addr != $R20"' "$BIRD_ROUTES"
-# gobgp10 has no BGP neighbor sending it the route: only its Loc-RIB has it (not logged here)
+10.0.0.20 10.0.0.10 65010 post 172.16.10.0/24 [65010] 10.0.0.10 INCOMPLETE [] current
+10.0.0.20 0.0.0.0 65020 loc-rib 172.16.10.0/24 [65010] 10.0.0.10 INCOMPLETE [] current"
+ok expect_lines "announced route" 'rib_rows "router_addr IN ($R10, $R20)"' "$GOBGP_ROUTES"
+ok expect_lines "BIRD routes untouched" 'rib_rows "router_addr NOT IN ($R10, $R20)"' "$BIRD_ROUTES"
 ok expect_lines "announcement logged" 'log_rows "$t0"' "
+10.0.0.10 0.0.0.0 loc-rib 172.16.10.0/24 announce []
 10.0.0.20 10.0.0.10 pre 172.16.10.0/24 announce [65010]
-10.0.0.20 10.0.0.10 post 172.16.10.0/24 announce [65010]"
+10.0.0.20 10.0.0.10 post 172.16.10.0/24 announce [65010]
+10.0.0.20 0.0.0.0 loc-rib 172.16.10.0/24 announce [65010]"
 expire
 t0=$(now)
 docker exec integration-gobgp10-1 gobgp global rib del 172.16.10.0/24 -a ipv4 >/dev/null
-ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr = $R20" && echo "withdraw: ok"
+ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr IN ($R10, $R20)" && echo "withdraw: ok"
 ok expect_lines "withdrawal logged" 'log_rows "$t0"' "
+10.0.0.10 0.0.0.0 loc-rib 172.16.10.0/24 withdraw []
 10.0.0.20 10.0.0.10 pre 172.16.10.0/24 withdraw []
-10.0.0.20 10.0.0.10 post 172.16.10.0/24 withdraw []"
+10.0.0.20 10.0.0.10 post 172.16.10.0/24 withdraw []
+10.0.0.20 0.0.0.0 loc-rib 172.16.10.0/24 withdraw []"
 
 echo "### S2 BGP peer down/up"
 t0=$(now)
@@ -114,17 +122,17 @@ docker start integration-bird40-1 >/dev/null
 ok wait_for "SELECT count() = 8 AND max(stale) = 0 FROM bmp.rib_current" && echo "restored: ok"
 
 docker exec integration-gobgp10-1 gobgp global rib add 172.16.10.0/24 -a ipv4 >/dev/null
-ok wait_for "SELECT count() = 10 AND max(stale) = 0 FROM bmp.rib_current"
+ok wait_for "SELECT count() = 12 AND max(stale) = 0 FROM bmp.rib_current"
 expire
 
 echo "### S6 Risotto graceful restart"
 docker compose restart risotto >/dev/null 2>&1
-ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
+ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 4 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
 expire
 
 echo "### S7 Risotto crash"
 docker kill integration-risotto-1 >/dev/null; docker start integration-risotto-1 >/dev/null
-ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
+ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 4 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
 expire
 
 echo "### S8 TCP probe from a router address (no BMP message): state unchanged"
@@ -147,7 +155,7 @@ ok wait_for "SELECT uniqExact(router_addr) = 2 FROM bmp.rib_router_sessions WHER
 # (compose may start the container twice): let the restart settle, then wait for the dump
 sleep 20
 ok wait_for "SELECT uniqExact(router_addr) = 2 FROM bmp.rib_router_sessions WHERE collector_id = $RUN"
-ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 AND countIf(refreshing) = 0 FROM bmp.rib_current"
+ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 4 AND countIf(refreshing) = 0 FROM bmp.rib_current"
 expected=$(q "SELECT countIf(NOT stale), countIf(stale) FROM bmp.rib_current")
 bad=0; n=0
 start=$(date +%s)

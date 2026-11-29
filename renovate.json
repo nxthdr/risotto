@@ -17,6 +17,16 @@
 
   "packageRules": [
     {
+      "description": [
+        "The integration stack runs the ClickHouse version deployed by the infrastructure:",
+        "same ceiling as nxthdr/infrastructure's renovate.json (coreams01's CPU cannot run",
+        "26.5.3 and later). Raise both together."
+      ],
+      "matchPackageNames": ["clickhouse/clickhouse-server", "docker.io/clickhouse/clickhouse-server"],
+      "allowedVersions": "<26.5.3",
+      "automerge": false
+    },
+    {
       "matchPackageNames": ["capnp", "capnpc"],
       "groupName": "capnp"
     },
