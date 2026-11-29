@@ -1,8 +1,8 @@
 #!/bin/sh
 # Routing state tests (state.sql), each on a fresh integration stack:
 # - views.sh: deterministic cases with hand-crafted events for fake routers (T1-T7);
-# - scenarios.sh: real BIRD and GoBGP routers (S0-S8: route changes, peer and session
-#   loss, router crash, Risotto restart and crash, session renewal without dip).
+# - scenarios.sh: real BIRD and GoBGP routers (S0-S9: route changes, peer and session
+#   loss, router crash, Risotto restart and crash, TCP probe, session renewal without dip).
 # Usage: tests/state/run.sh [views|scenarios]   (both by default)
 set -u
 DIR=$(cd "$(dirname "$0")" && pwd)

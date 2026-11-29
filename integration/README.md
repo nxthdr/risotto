@@ -22,7 +22,7 @@ This setup provides an environment for integration testing of Risotto's BMP mess
 
 *   The initial configuration tests basic BMP message reception (session establishment, etc.) from GoBGP and the processing of route exchanges from BIRD.
 *   Additional test scenarios, located in the [`./tests/`](./tests/) directory, can be applied to dynamically modify the GoBGP routers' configuration (e.g., announcing or withdrawing routes) to test specific Risotto use cases.
-*   The routing state tests ([`./tests/state/`](./tests/state/)) check the state views, each on a fresh stack: deterministic cases with hand-crafted events for fake routers (`views.sh`: reconnections, Peer Down, stale routes expiry, collector restarts, session renewal), and real-router scenarios (`scenarios.sh`: route changes, BGP and BMP session loss, router crash, Risotto restart and crash, sessions renewed every ~20 s without any change in the state). Every scenario also checks that the state survives the expiry of the logs, and that the per-router, per-prefix and per-AS views agree with `bmp.rib_current`.
+*   The routing state tests ([`./tests/state/`](./tests/state/)) check the state views, each on a fresh stack: deterministic cases with hand-crafted events for fake routers (`views.sh`: reconnections, Peer Down, stale routes expiry, collector restarts, session renewal), and real-router scenarios (`scenarios.sh`: route changes, BGP and BMP session loss, router crash, Risotto restart and crash, a TCP probe from a router address (no BMP message), sessions renewed every ~20 s without any change in the state). Every scenario also checks that the state survives the expiry of the logs, and that the per-router, per-prefix and per-AS views agree with `bmp.rib_current`.
 
 ## Usage
 

@@ -139,8 +139,13 @@ impl BmpSession {
     /// did not send a Termination message, so downstream consumers know that
     /// the session ended, and why (`end`). This is a loss of observability, not
     /// a Peer Down: the BGP sessions of the router are not known to have gone down.
+    ///
+    /// A connection that produced no event (no decodable message: a TCP probe, a
+    /// port scan, a router that disconnected before its Initiation) was never a
+    /// session for downstream consumers, so it gets no Termination either: one
+    /// would make it look like the router's latest session.
     pub fn close(&mut self, end: SessionEnd) -> Option<Event> {
-        if self.terminated {
+        if self.terminated || self.sequence == 0 {
             return None;
         }
         self.terminated = true;

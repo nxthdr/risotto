@@ -87,7 +87,19 @@ docker kill integration-risotto-1 >/dev/null; docker start integration-risotto-1
 ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 2 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
 expire
 
-echo "### S8 session renewal every ~20 s: no dip, no change"
+echo "### S8 TCP probe from a router address (no BMP message): state unchanged"
+# A port scan, a monitoring check or a reachability test opens a TCP connection
+# from the router's address without sending BMP: it must not become a session
+before=$(state)
+t0=$(q "SELECT toString(now64(9))")
+docker exec integration-bird30-1 bash -c 'exec 3<>/dev/tcp/10.0.0.99/4000; exec 3>&-'
+sleep 15   # beyond the flush interval of the Kafka engine
+# The probe would show up as a (synthetic) Termination of the router
+probe=$(q "SELECT count() FROM bmp.sessions WHERE router_addr = $R30 AND event = 'termination' AND time_received_ns >= '$t0'")
+[ "$probe" = 0 ] && echo "  no session recorded for the probe: ok" || { echo "  FAIL  probe recorded as a session ($probe Terminations)"; FAIL=1; }
+[ "$(state)" = "$before" ] && echo "  state unchanged: ok" || { echo "  FAIL  PROBE CHANGED STATE"; FAIL=1; snap "after probe"; }
+
+echo "### S9 session renewal every ~20 s: no dip, no change"
 RISOTTO_SESSION_MAX_AGE=20 RISOTTO_SESSION_MAX_AGE_JITTER=5 docker compose up -d risotto >/dev/null 2>&1
 # Recreating Risotto is a collector restart: wait for the BIRD sessions of the new run
 RUN="(SELECT argMax(collector_id, started_ns) FROM bmp.rib_collector_runs)"
