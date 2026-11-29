@@ -1,7 +1,7 @@
 services:
   # GoBGP
   gobgp10:
-    image: jauderho/gobgp:latest
+    image: jauderho/gobgp:v4.11.0
     command: gobgpd --config-file /etc/gobgp/gobgp.toml
     platform: linux/amd64
     volumes:
@@ -13,7 +13,7 @@ services:
       - risotto
 
   gobgp20:
-    image: jauderho/gobgp:latest
+    image: jauderho/gobgp:v4.11.0
     command: gobgpd --config-file /etc/gobgp/gobgp.toml
     platform: linux/amd64
     volumes:
@@ -61,7 +61,7 @@ services:
       - redpanda
 
   redpanda:
-    image: redpandadata/redpanda:latest
+    image: redpandadata/redpanda:v26.3.1
     command: redpanda start --check=false --overprovisioned --smp 1 --memory 500M
     volumes:
       - ./config/redpanda/redpanda.yml:/etc/redpanda/redpanda.yaml:ro
@@ -70,7 +70,7 @@ services:
         ipv4_address: 10.0.0.100
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.11.5 # version deployed by the infrastructure
+    image: clickhouse/clickhouse-server:26.5.1 # version deployed by the infrastructure (capped in renovate.json)
     volumes:
       - ./config/clickhouse/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
       - ../risotto/schemas:/var/lib/clickhouse/format_schemas

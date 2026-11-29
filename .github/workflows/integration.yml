@@ -1,0 +1,60 @@
+# Routing state tests on the integration stack (BIRD and GoBGP routers, Risotto,
+# Redpanda, ClickHouse): see integration/README.md.
+# Runs when the collector, the library or the integration setup change, or by hand
+# (Actions > Integration > Run workflow).
+name: Integration
+
+on:
+  pull_request:
+    paths:
+      - "risotto/**"
+      - "risotto-lib/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Dockerfile"
+      - "integration/**"
+      - ".github/workflows/integration.yml"
+  push:
+    branches: [ main ]
+    paths:
+      - "risotto/**"
+      - "risotto-lib/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Dockerfile"
+      - "integration/**"
+      - ".github/workflows/integration.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  state:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ views, scenarios ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: docker/setup-buildx-action@v4
+
+    # The Risotto image of the stack, with the layer cache (dependencies built by cargo-chef)
+    - name: Build Risotto
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        load: true
+        tags: integration-risotto
+        cache-from: type=gha,scope=integration
+        cache-to: type=gha,scope=integration,mode=max
+
+    - name: Routing state tests (${{ matrix.suite }})
+      working-directory: integration
+      env:
+        NO_BUILD: "1"
+      run: sh tests/state/run.sh ${{ matrix.suite }}
