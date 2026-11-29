@@ -34,6 +34,14 @@ expire() {
   [ "$(state)" = "$before" ] && echo "  logs expired: state unchanged ok" || { echo "  FAIL  EXPIRE CHANGED STATE"; FAIL=1; snap "after expire"; }
 }
 ok() { "$@" || { FAIL=1; return 1; }; }
+# After a Risotto restart: wait for the new collector run (started after $1) and for
+# both BIRD routers to have a session in it. Until then the state still shows the
+# previous run, which can already match the expected counts.
+new_run() {
+  local run="(SELECT argMax(collector_id, started_ns) FROM bmp.rib_collector_runs)"
+  ok wait_for "SELECT max(started_ns) > '$1' FROM bmp.rib_collector_runs" &&
+  ok wait_for "SELECT uniqExact(router_addr) = 2 FROM bmp.rib_router_sessions WHERE collector_id = $run"
+}
 
 # The BIRD routes, exactly: each router sees the other's static routes over the Uplink
 # BGP session, pre- and post-policy (bird30 tags its routes with (65030,41) on export)
@@ -127,12 +135,16 @@ ok wait_for "SELECT count() = 12 AND max(stale) = 0 FROM bmp.rib_current"
 expire
 
 echo "### S6 Risotto graceful restart"
+t0=$(now)
 docker compose restart risotto >/dev/null 2>&1
+new_run "$t0"
 ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 4 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
 expire
 
 echo "### S7 Risotto crash"
+t0=$(now)
 docker kill integration-risotto-1 >/dev/null; docker start integration-risotto-1 >/dev/null
+new_run "$t0"
 ok wait_for "SELECT countIf(NOT stale) = 8 AND countIf(stale) = 4 FROM bmp.rib_current" && echo "BIRD current, GoBGP stale: ok"
 expire
 
