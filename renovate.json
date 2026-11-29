@@ -1,29 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "github>nxthdr/.github"
   ],
-
-  "lockFileMaintenance": {
-    "enabled": true,
-    "automerge": true,
-    "schedule": ["before 6am on monday"]
-  },
-
-  "vulnerabilityAlerts": {
-    "enabled": true,
-    "labels": ["security"]
-  },
-
   "packageRules": [
     {
-      "matchPackageNames": ["capnp", "capnpc"],
-      "groupName": "capnp"
-    },
-    {
-      "matchUpdateTypes": ["minor", "patch", "digest"],
-      "automergeType": "branch",
-      "automerge": true
+      "description": [
+        "The integration stack runs the ClickHouse version deployed by the infrastructure:",
+        "same ceiling as nxthdr/infrastructure's renovate.json (coreams01's CPU cannot run",
+        "26.5.3 and later). Raise both together."
+      ],
+      "matchPackageNames": [
+        "clickhouse/clickhouse-server",
+        "docker.io/clickhouse/clickhouse-server"
+      ],
+      "allowedVersions": "<26.5.3",
+      "automerge": false
     }
   ]
 }
