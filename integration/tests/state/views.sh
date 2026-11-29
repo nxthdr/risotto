@@ -11,8 +11,8 @@ S2="'$(q "SELECT toString(now64(9) - INTERVAL 30 SECOND)")'"
 # Session id of a (router, session start): deterministic
 sid() { echo "toUUID(UUIDNumToString(sipHash128('$1', toString($2))))"; }
 C="collector_name, collector_id"
-# collector fields: ${CN:-risotto} and ${CI:-$CID}
-cv() { echo "'${CN:-risotto}', ${CI:-$CID}"; }
+# collector fields: ${CN:-risotto} and ${COLL:-$CID} (not CI: GitHub Actions sets CI=true)
+cv() { echo "'${CN:-risotto}', ${COLL:-$CID}"; }
 ses()   { q "INSERT INTO bmp.sessions (date, time_inserted_ns, time_received_ns, session_start_ns, session_id, $C, sequence, router_addr, event, synthetic, information) VALUES (today(), now64(9), ${4:-now64(9)}, $2, $(sid $1 "$2"), $(cv), $3, '$1', '${5:-initiation}', false, [(0, '${6:-}')])"; }
 term()  { ses "$1" "$2" "$3" "$4" termination "${5:-}"; }
 peer()  { q "INSERT INTO bmp.peer_events (date, time_inserted_ns, time_received_ns, session_start_ns, session_id, $C, sequence, router_addr, peer_addr, event) VALUES (today(), now64(9), now64(9), $2, $(sid $1 "$2"), $(cv), $3, '$1', '$4', '$5')"; }
@@ -98,9 +98,9 @@ echo "### T5 collector restarts end the sessions of their own earlier runs only"
 R7=::ffff:192.0.2.7; R8=::ffff:192.0.2.8
 A="toUUID('01900000-0000-7000-8000-00000000000a')"; B="toUUID('01900000-0000-7000-8000-00000000000b')"
 run c7 "$A" "now64(9) - INTERVAL 120 SECOND"
-CN=c7 CI=$A ses $R7 "$S1" 0; CN=c7 CI=$A peer $R7 "$S1" 1 $P1 up; CN=c7 CI=$A route $R7 "$S1" 2 $P1 10.0.7.0; CN=c7 CI=$A eor $R7 "$S1" 3 $P1
+CN=c7 COLL=$A ses $R7 "$S1" 0; CN=c7 COLL=$A peer $R7 "$S1" 1 $P1 up; CN=c7 COLL=$A route $R7 "$S1" 2 $P1 10.0.7.0; CN=c7 COLL=$A eor $R7 "$S1" 3 $P1
 # R8: a session of a run whose start was not recorded
-CN=c8 CI=$A ses $R8 "$S1" 0; CN=c8 CI=$A peer $R8 "$S1" 1 $P1 up; CN=c8 CI=$A route $R8 "$S1" 2 $P1 10.0.8.0; CN=c8 CI=$A eor $R8 "$S1" 3 $P1
+CN=c8 COLL=$A ses $R8 "$S1" 0; CN=c8 COLL=$A peer $R8 "$S1" 1 $P1 up; CN=c8 COLL=$A route $R8 "$S1" 2 $P1 10.0.8.0; CN=c8 COLL=$A eor $R8 "$S1" 3 $P1
 run other "$B" "now64(9)"
 expect $R7 "10.0.7.0:c" "another collector started: still current"
 expect $R5 "10.0.5.0:c" "another collector started: risotto's sessions still current"
@@ -109,7 +109,7 @@ expect $R7 "10.0.7.0:s" "its collector restarted: stale"
 run c8 "$B" "now64(9)"
 expect $R8 "10.0.8.0:s" "its collector restarted (earlier run unknown): stale"
 # sh keeps assignments made before a function call: back to the running collector
-unset CN CI
+unset CN COLL
 
 echo "### T6 session renewal: the new session re-sends the table, the old one can expire"
 R9=::ffff:192.0.2.9

@@ -6,7 +6,8 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$DIR/../.."
 R30="toIPv6('::ffff:10.0.0.30')"; R40="toIPv6('::ffff:10.0.0.40')"; R20="toIPv6('::ffff:10.0.0.20')"; R10="toIPv6('::ffff:10.0.0.10')"
 bird() { docker exec integration-$1-1 birdc $2 $3 >/dev/null; }
-state() { q "SELECT router_addr, peer_addr, is_post_policy, prefix_addr, prefix_len, as_path, next_hop, stale FROM bmp.rib_current ORDER BY ALL FORMAT TSV" | cksum; }
+state_rows() { q "SELECT router_addr, peer_addr, is_post_policy, prefix_addr, prefix_len, as_path, next_hop, stale FROM bmp.rib_current ORDER BY ALL FORMAT TSV"; }
+state() { state_rows | cksum; }
 check_views() {
   for r in $(q "SELECT DISTINCT router_addr FROM bmp.rib_current"); do
     a=$(q "SELECT count(), sum(cityHash64(peer_addr, prefix_addr, stale, refreshing)) FROM bmp.rib_current WHERE router_addr = toIPv6('$r')")
@@ -138,14 +139,14 @@ expire
 echo "### S8 TCP probe from a router address (no BMP message): state unchanged"
 # A port scan, a monitoring check or a reachability test opens a TCP connection
 # from the router's address without sending BMP: it must not become a session
-before=$(state)
+before=$(state_rows)
 t0=$(q "SELECT toString(now64(9))")
 docker exec integration-bird30-1 bash -c 'exec 3<>/dev/tcp/10.0.0.99/4000; exec 3>&-'
 sleep 15   # beyond the flush interval of the Kafka engine
 # The probe would show up as a (synthetic) Termination of the router
 probe=$(q "SELECT count() FROM bmp.sessions WHERE router_addr = $R30 AND event = 'termination' AND time_received_ns >= '$t0'")
 [ "$probe" = 0 ] && echo "  no session recorded for the probe: ok" || { echo "  FAIL  probe recorded as a session ($probe Terminations)"; FAIL=1; }
-[ "$(state)" = "$before" ] && echo "  state unchanged: ok" || { echo "  FAIL  PROBE CHANGED STATE"; FAIL=1; snap "after probe"; }
+ok expect_lines "state unchanged" 'state_rows' "$before"
 
 echo "### S9 session renewal every ~20 s: no dip, no change"
 RISOTTO_SESSION_MAX_AGE=20 RISOTTO_SESSION_MAX_AGE_JITTER=5 docker compose up -d risotto >/dev/null 2>&1
