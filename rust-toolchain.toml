@@ -1,0 +1,5 @@
+# The Rust version of CI, the image build and local cargo, bumped by Renovate
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

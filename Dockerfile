@@ -1,5 +1,8 @@
 FROM lukemathwalker/cargo-chef:latest-rust-1-trixie AS chef
 WORKDIR /app
+# The toolchain pinned by rust-toolchain.toml, for cook and build alike
+COPY rust-toolchain.toml .
+RUN rustup toolchain install
 
 FROM chef AS planner
 COPY . .
