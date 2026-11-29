@@ -1,5 +1,6 @@
 mod bmp;
 mod config;
+#[rustfmt::skip]
 mod message_capnp;
 mod producer;
 mod serializer;
