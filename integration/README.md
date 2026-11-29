@@ -58,7 +58,7 @@ docker exec -ti integration-clickhouse-1 clickhouse-client --query "SELECT * FRO
 docker exec -ti integration-clickhouse-1 clickhouse-client --query "SELECT * FROM bmp.sessions"
 ```
 
-* Run the routing state tests (about 10 minutes; they recreate the stack). CI runs them on every push and pull request (`integration` job):
+* Run the routing state tests (about 10 minutes; they recreate the stack). CI runs them (workflow `Integration`, views and scenarios in parallel) when the collector, the library or the integration setup change, or by hand from the Actions tab:
 
 ```sh
 tests/state/run.sh            # or: tests/state/run.sh views | scenarios
