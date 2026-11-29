@@ -1,7 +1,8 @@
 use bgpkit_parser::bmp::messages::{
-    BmpCommonHeader, BmpMsgType, BmpPerPeerHeader, PeerDownNotification, PeerDownReason, PeerFlags,
-    PeerUpNotification, PerPeerFlags, RouteMonitoring as BmpRouteMonitoring, TerminationMessage,
-    TerminationReason, TerminationTlv, TerminationTlvType, TerminationTlvValue,
+    BmpCommonHeader, BmpMsgType, BmpPerPeerHeader, InitiationMessage, InitiationTlv,
+    InitiationTlvType, PeerDownNotification, PeerDownReason, PeerFlags, PeerUpNotification,
+    PerPeerFlags, RouteMonitoring as BmpRouteMonitoring, TerminationMessage, TerminationReason,
+    TerminationTlv, TerminationTlvType, TerminationTlvValue,
 };
 use bgpkit_parser::models::capabilities::{BgpCapabilityType, FourOctetAsCapability};
 use bgpkit_parser::models::{
@@ -212,9 +213,25 @@ fn peer_down_decodes_notification() {
     assert_eq!(peer_down.fsm_event_code, None);
 }
 
+/// A session whose router sent its Initiation message.
+fn started() -> BmpSession {
+    let mut session = session();
+    let body = BmpMessageBody::InitiationMessage(InitiationMessage {
+        tlvs: vec![InitiationTlv {
+            info_type: InitiationTlvType::SysName,
+            info_len: 6,
+            info: "router".to_string(),
+        }],
+    });
+    session
+        .process(message(BmpMsgType::InitiationMessage, None, body))
+        .unwrap();
+    session
+}
+
 #[test]
 fn close_without_termination_is_synthetic() {
-    let mut session = session();
+    let mut session = started();
     let event = session
         .close(SessionEnd::ConnectionClosed)
         .expect("synthetic termination");
@@ -228,6 +245,19 @@ fn close_without_termination_is_synthetic() {
 
     // Closing twice does not emit a second termination
     assert!(session.close(SessionEnd::ConnectionClosed).is_none());
+}
+
+#[test]
+fn connection_without_messages_is_not_a_session() {
+    // A TCP probe or port scan: nothing decoded, so no Termination either, which
+    // would otherwise make it the router's latest session downstream
+    for end in [
+        SessionEnd::ConnectionClosed,
+        SessionEnd::CollectorShutdown,
+        SessionEnd::Renewal,
+    ] {
+        assert!(session().close(end).is_none());
+    }
 }
 
 #[test]
@@ -413,14 +443,14 @@ fn session_id_is_a_uuidv7_of_the_session_start() {
     // Two sessions starting at the same time still have distinct identifiers
     assert_ne!(first.id(), second.id());
 
-    let mut session = first;
+    let mut session = started();
     let event = session.close(SessionEnd::ConnectionClosed).unwrap();
     assert_eq!(event.session_id, session.id());
 }
 
 #[test]
 fn renewal_is_a_synthetic_termination() {
-    let mut session = session();
+    let mut session = started();
     let event = session.close(SessionEnd::Renewal).unwrap();
     assert!(event.synthetic);
     let EventBody::Termination(termination) = &event.body else {
