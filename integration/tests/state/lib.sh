@@ -14,3 +14,41 @@ snap() {
      FROM bmp.rib_current GROUP BY ALL ORDER BY ALL FORMAT PrettyCompactMonoBlock"
 }
 routes() { q "SELECT count() FROM bmp.rib_current WHERE router_addr = toIPv6('::ffff:$1')"; }
+# Wait until the lines printed by a command ($2, evaluated) are the expected ones ($3),
+# in any order (timeout 30s); on timeout, show the missing and unexpected lines
+expect_lines() {
+  local label=$1 got want i w g; want=$(printf '%s\n' "$3" | sed '/^$/d' | sort)
+  for i in $(seq 1 10); do
+    got=$(eval "$2" | sed '/^$/d' | sort)
+    [ "$got" = "$want" ] && { echo "  ok    $label"; return 0; }
+    sleep 3
+  done
+  w=$(mktemp); g=$(mktemp); echo "$want" > "$w"; echo "$got" > "$g"
+  echo "  FAIL  $label"
+  comm -23 "$w" "$g" | sed 's/^/    missing:    /'; comm -13 "$w" "$g" | sed 's/^/    unexpected: /'
+  rm -f "$w" "$g"; return 1
+}
+# Address without the IPv4-mapped prefix
+A="replaceOne(toString(%s),'::ffff:','')"
+a() { printf "$A" "$1"; }
+# Routes of the state, one line each: router peer peer_asn pre|post prefix as_path next_hop origin communities
+# (IPv6 next hops are Docker-assigned: only their presence is checked)
+rib_rows() {
+  q "SELECT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), toString(peer_asn), if(is_post_policy, 'post', 'pre'),
+       concat($(a prefix_addr), '/', toString(prefix_len)), toString(as_path),
+       if(afi = 2, if(next_hop = toIPv6('::'), 'none', 'v6'), $(a next_hop)), origin, toString(communities), if(stale, 'stale', 'current'))
+     FROM bmp.rib_current WHERE ${1:-1} FORMAT TSV"
+}
+# Route Monitoring rows logged since $1 (Loc-RIB left out), one line each:
+# router peer pre|post prefix announce|withdraw as_path
+log_rows() {
+  q "SELECT DISTINCT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), if(is_post_policy, 'post', 'pre'),
+       concat($(a prefix_addr), '/', toString(prefix_len)), if(announced, 'announce', 'withdraw'), toString(as_path))
+     FROM bmp.updates WHERE time_received_ns >= '$1' AND peer_addr != toIPv6('::ffff:0.0.0.0') AND ${2:-1} FORMAT TSV"
+}
+# Peer Up/Down events logged since $1, one line each: router peer peer_asn event
+peer_rows() {
+  q "SELECT DISTINCT concatWithSeparator(' ', $(a router_addr), $(a peer_addr), toString(peer_asn), toString(event))
+     FROM bmp.peer_events WHERE time_received_ns >= '$1' AND ${2:-1} FORMAT TSV"
+}
+now() { q "SELECT toString(now64(9))"; }

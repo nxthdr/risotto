@@ -20,6 +20,17 @@ jobs:
         cargo check --locked
         cargo test --locked --verbose
 
+  # Routing state tests on the integration stack (BIRD and GoBGP routers, Risotto,
+  # Redpanda, ClickHouse): see integration/README.md
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v7
+    - name: Routing state tests
+      working-directory: integration
+      run: sh tests/state/run.sh
+
   docker:
     strategy:
       fail-fast: false

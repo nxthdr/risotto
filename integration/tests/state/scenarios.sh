@@ -34,22 +34,62 @@ expire() {
 }
 ok() { "$@" || { FAIL=1; return 1; }; }
 
+# The BIRD routes, exactly: each router sees the other's static routes over the Uplink
+# BGP session, pre- and post-policy (bird30 tags its routes with (65030,41) on export)
+BIRD_ROUTES="
+10.0.0.30 10.0.0.40 65040 pre 172.16.40.0/24 [65040] 10.0.0.40 IGP [] current
+10.0.0.30 10.0.0.40 65040 post 172.16.40.0/24 [65040] 10.0.0.40 IGP [] current
+10.0.0.30 10.0.0.40 65040 pre fd49:3040:beef::/48 [65040] v6 IGP [] current
+10.0.0.30 10.0.0.40 65040 post fd49:3040:beef::/48 [65040] v6 IGP [] current
+10.0.0.40 10.0.0.30 65030 pre 172.16.10.0/24 [65030] 10.0.0.30 IGP [(65030,41)] current
+10.0.0.40 10.0.0.30 65030 post 172.16.10.0/24 [65030] 10.0.0.30 IGP [(65030,41)] current
+10.0.0.40 10.0.0.30 65030 pre fd49:3040:cafe::/48 [65030] v6 IGP [(65030,41)] current
+10.0.0.40 10.0.0.30 65030 post fd49:3040:cafe::/48 [65030] v6 IGP [(65030,41)] current"
+# The same routes in the Route Monitoring log
+BIRD_LOG() { echo "$BIRD_ROUTES" | awk -v k="$1" 'NF { print $1, $2, $4, $5, k, (k == "withdraw" ? "[]" : $6) }'; }
+
 wait_for "SELECT count() = 8 FROM bmp.rib_current"; snap "S0 baseline"
+ok expect_lines "baseline routes" 'rib_rows' "$BIRD_ROUTES"
 expire
 
 echo "### S1 announce/withdraw on GoBGP"
+t0=$(now)
 docker exec integration-gobgp10-1 gobgp global rib add 172.16.10.0/24 -a ipv4 >/dev/null
 ok wait_for "SELECT count() = 2 FROM bmp.rib_current WHERE router_addr = $R20" && echo "announce: ok"
+ok expect_lines "announced route" 'rib_rows "router_addr = $R20"' "
+10.0.0.20 10.0.0.10 65010 pre 172.16.10.0/24 [65010] 10.0.0.10 INCOMPLETE [] current
+10.0.0.20 10.0.0.10 65010 post 172.16.10.0/24 [65010] 10.0.0.10 INCOMPLETE [] current"
+ok expect_lines "BIRD routes untouched" 'rib_rows "router_addr != $R20"' "$BIRD_ROUTES"
+# gobgp10 has no BGP neighbor sending it the route: only its Loc-RIB has it (not logged here)
+ok expect_lines "announcement logged" 'log_rows "$t0"' "
+10.0.0.20 10.0.0.10 pre 172.16.10.0/24 announce [65010]
+10.0.0.20 10.0.0.10 post 172.16.10.0/24 announce [65010]"
 expire
+t0=$(now)
 docker exec integration-gobgp10-1 gobgp global rib del 172.16.10.0/24 -a ipv4 >/dev/null
 ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr = $R20" && echo "withdraw: ok"
+ok expect_lines "withdrawal logged" 'log_rows "$t0"' "
+10.0.0.20 10.0.0.10 pre 172.16.10.0/24 withdraw []
+10.0.0.20 10.0.0.10 post 172.16.10.0/24 withdraw []"
 
 echo "### S2 BGP peer down/up"
+t0=$(now)
 bird bird30 disable Uplink
 ok wait_for "SELECT count() = 0 FROM bmp.rib_current WHERE router_addr IN ($R30, $R40)" && echo "peer down withdraws: ok"
+# BIRD withdraws the routes, then reports the Peer Down, on both sides
+ok expect_lines "withdrawals logged" 'log_rows "$t0"' "$(BIRD_LOG withdraw)"
+ok expect_lines "Peer Down logged" 'peer_rows "$t0"' "
+10.0.0.30 10.0.0.40 65040 down
+10.0.0.40 10.0.0.30 65030 down"
 expire
+t0=$(now)
 bird bird30 enable Uplink
 ok wait_for "SELECT count() = 8 FROM bmp.rib_current" && echo "peer up restores: ok"
+ok expect_lines "routes restored" 'rib_rows' "$BIRD_ROUTES"
+ok expect_lines "announcements logged" 'log_rows "$t0"' "$(BIRD_LOG announce)"
+ok expect_lines "Peer Up logged" 'peer_rows "$t0"' "
+10.0.0.30 10.0.0.40 65040 up
+10.0.0.40 10.0.0.30 65030 up"
 expire
 
 echo "### S3 router closes BMP session"
