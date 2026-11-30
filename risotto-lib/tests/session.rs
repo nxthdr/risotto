@@ -71,6 +71,7 @@ fn open_message(asn: u32) -> BgpMessage {
 #[test]
 fn route_monitoring_is_flattened_per_prefix() {
     let body = BmpMessageBody::RouteMonitoring(BmpRouteMonitoring {
+        tlvs: Vec::new(),
         bgp_message: BgpMessage::Update(BgpUpdateMessage {
             announced_prefixes: vec![NetworkPrefix {
                 prefix: "10.0.1.0/24".parse().unwrap(),
@@ -130,6 +131,7 @@ fn route_monitoring_is_flattened_per_prefix() {
 fn end_of_rib_is_an_event() {
     // RFC 4724: an UPDATE with no prefixes and no attributes is the IPv4 unicast End-of-RIB
     let body = BmpMessageBody::RouteMonitoring(BmpRouteMonitoring {
+        tlvs: Vec::new(),
         bgp_message: BgpMessage::Update(BgpUpdateMessage::default()),
     });
     let msg = message(
@@ -150,6 +152,7 @@ fn end_of_rib_is_an_event() {
 #[test]
 fn per_peer_message_without_header_is_an_error() {
     let body = BmpMessageBody::RouteMonitoring(BmpRouteMonitoring {
+        tlvs: Vec::new(),
         bgp_message: BgpMessage::Update(BgpUpdateMessage::default()),
     });
     let msg = message(BmpMsgType::RouteMonitoring, None, body);
@@ -294,6 +297,7 @@ fn peer_up() -> BmpMessageBody {
 
 fn announce(prefix: &str) -> BmpMessageBody {
     BmpMessageBody::RouteMonitoring(BmpRouteMonitoring {
+        tlvs: Vec::new(),
         bgp_message: BgpMessage::Update(BgpUpdateMessage {
             announced_prefixes: vec![NetworkPrefix {
                 prefix: prefix.parse().unwrap(),
@@ -307,6 +311,7 @@ fn announce(prefix: &str) -> BmpMessageBody {
 
 fn end_of_rib() -> BmpMessageBody {
     BmpMessageBody::RouteMonitoring(BmpRouteMonitoring {
+        tlvs: Vec::new(),
         bgp_message: BgpMessage::Update(BgpUpdateMessage::default()),
     })
 }
@@ -398,6 +403,7 @@ fn events_are_numbered_per_session() {
             BmpMsgType::RouteMonitoring,
             Some(peer_header(PeerFlags::empty())),
             BmpMessageBody::RouteMonitoring(BmpRouteMonitoring {
+                tlvs: Vec::new(),
                 bgp_message: BgpMessage::Update(BgpUpdateMessage {
                     announced_prefixes: vec![
                         NetworkPrefix {
