@@ -1,7 +1,9 @@
 mod bmp;
 mod config;
 #[rustfmt::skip]
-mod message_capnp;
+mod message_capnp {
+    include!(concat!(env!("OUT_DIR"), "/message_capnp.rs"));
+}
 mod producer;
 mod serializer;
 

@@ -1,0 +1,6 @@
+# cargo release X.Y.Z --execute: bumps the version, commits, tags vX.Y.Z and pushes.
+# The tag's CI publishes to crates.io and creates the GitHub Release (nxthdr/.github crate.yml).
+publish = false
+tag-name = "v{{version}}"
+shared-version = true
+consolidate-commits = true

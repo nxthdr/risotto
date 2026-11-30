@@ -21,6 +21,17 @@ jobs:
     with:
       apt-packages: libpcap-dev libsasl2-dev libssl-dev capnproto
 
+  # crates.io release and GitHub Release on version tags (vX.Y.Z)
+  crate:
+    needs: rust
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write   # GitHub Release
+      id-token: write   # crates.io Trusted Publishing
+    uses: nxthdr/.github/.github/workflows/crate.yml@main
+    with:
+      apt-packages: libpcap-dev libsasl2-dev libssl-dev capnproto
+
   image:
     needs: rust
     uses: nxthdr/.github/.github/workflows/image.yml@main
