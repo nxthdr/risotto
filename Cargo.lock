@@ -125,9 +125,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bgpkit-parser"
-version = "0.24.0"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18ccb5da094080efab0319e347158d8f74d3f772ea1738e8b161cc9e28078fb3"
+checksum = "53e3030a6ddd6183832ab0c4ac2114f41af2004899ec44a416be3314c77b9a92"
 dependencies = [
  "bitflags",
  "bytes",
@@ -1182,9 +1182,9 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "oneio"
-version = "0.27.1"
+version = "0.28.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f033e14603d1a36f8c9ec2ab93423296bec0fb1562e87eadd9fdd703d1992caa"
+checksum = "9b88831d63699346c805dbf73b83a6065e5038da242c5f302c7fee91d65251cc"
 dependencies = [
  "bzip2",
  "dotenvy",
