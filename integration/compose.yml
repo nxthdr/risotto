@@ -1,7 +1,7 @@
 services:
   # GoBGP
   gobgp10:
-    image: jauderho/gobgp:v4.11.0
+    image: jauderho/gobgp:v4.12.0
     command: gobgpd --config-file /etc/gobgp/gobgp.toml
     platform: linux/amd64
     volumes:
@@ -13,7 +13,7 @@ services:
       - risotto
 
   gobgp20:
-    image: jauderho/gobgp:v4.11.0
+    image: jauderho/gobgp:v4.12.0
     command: gobgpd --config-file /etc/gobgp/gobgp.toml
     platform: linux/amd64
     volumes:
