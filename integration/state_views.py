@@ -375,6 +375,45 @@ def header(retention):
 -- renewal and {retention} days."""
 
 
+# Table and view comments (system.tables.comment): what a user browsing the public
+# database sees first. bmp.rib especially: read directly, it looks like the current
+# state but keeps the routes of downed peers and ended sessions.
+TABLE_COMMENTS = {
+    "rib": "Raw storage, NOT the current routing state: the latest version of every route "
+           "received, including routes of peers that went down and of BMP sessions that ended. "
+           "For current routes query bmp.rib_router, bmp.rib_prefix, bmp.rib_source_asn or "
+           "bmp.rib_current.",
+    "rib_peer_state": "Internal lifecycle state of the bmp.rib_* views: last Peer Up and Peer Down of each peer.",
+    "rib_router_sessions": "Internal lifecycle state of the bmp.rib_* views: each BMP session of each router.",
+    "rib_collector_runs": "Internal lifecycle state of the bmp.rib_* views: each run of each collector.",
+    "rib_peer_eors": "Internal lifecycle state of the bmp.rib_* views: latest End-of-RIB of each peer.",
+}
+VIEW_COMMENTS = {
+    "rib_router": "Current routes of one router: bmp.rib_router(router = '<addr>', peer = '::'). "
+                  "Peer Down applied; stale (session ended) and refreshing routes flagged. "
+                  "Pre- and post-policy rows: filter on is_post_policy.",
+    "rib_prefix": "Current routes of one prefix on every router: bmp.rib_prefix(prefix = '<addr>', len = <n>). "
+                  "Pre- and post-policy rows: filter on is_post_policy.",
+    "rib_source_asn": "Current routes originated by one AS on every router: bmp.rib_source_asn(asn = <n>). "
+                      "Pre- and post-policy rows: filter on is_post_policy.",
+    "rib_current": "Current routes of every router (computes the whole state: prefer the "
+                   "parameterized views). Pre- and post-policy rows: filter on is_post_policy.",
+}
+
+
+def sql_str(s):
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def comments():
+    # ALTER, not COMMENT clauses: CREATE TABLE IF NOT EXISTS leaves an existing table as
+    # is, and a COMMENT after a view's final `FROM state` parses as the table's alias.
+    # Last in the file, since CREATE OR REPLACE VIEW resets a view's comment.
+    return "-- Comments shown in system.tables (idempotent)\n" + "\n".join(
+        f"ALTER TABLE bmp.{t} MODIFY COMMENT {sql_str(c)};"
+        for t, c in {**TABLE_COMMENTS, **VIEW_COMMENTS}.items())
+
+
 def generate(retention="9"):
     return "\n\n".join([
         header(retention),
@@ -394,6 +433,7 @@ def generate(retention="9"):
         + "\n" + out_select("source_asn = {asn:UInt32}") + ";",
         "-- Current routes of every router (ad-hoc use: computes the whole state)\n"
         f"CREATE OR REPLACE VIEW bmp.rib_current AS\n{block(final=True)}\n{out_select()};",
+        comments(),
     ])
 
 
