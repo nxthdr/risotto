@@ -753,3 +753,14 @@ SELECT
     cluster_list,
     if(empty(as_path), 0, as_path[-1]) AS source_asn
 FROM state;
+
+-- Comments shown in system.tables (idempotent)
+ALTER TABLE bmp.rib MODIFY COMMENT 'Raw storage, NOT the current routing state: the latest version of every route received, including routes of peers that went down and of BMP sessions that ended. For current routes query bmp.rib_router, bmp.rib_prefix, bmp.rib_source_asn or bmp.rib_current.';
+ALTER TABLE bmp.rib_peer_state MODIFY COMMENT 'Internal lifecycle state of the bmp.rib_* views: last Peer Up and Peer Down of each peer.';
+ALTER TABLE bmp.rib_router_sessions MODIFY COMMENT 'Internal lifecycle state of the bmp.rib_* views: each BMP session of each router.';
+ALTER TABLE bmp.rib_collector_runs MODIFY COMMENT 'Internal lifecycle state of the bmp.rib_* views: each run of each collector.';
+ALTER TABLE bmp.rib_peer_eors MODIFY COMMENT 'Internal lifecycle state of the bmp.rib_* views: latest End-of-RIB of each peer.';
+ALTER TABLE bmp.rib_router MODIFY COMMENT 'Current routes of one router: bmp.rib_router(router = \'<addr>\', peer = \'::\'). Peer Down applied; stale (session ended) and refreshing routes flagged. Pre- and post-policy rows: filter on is_post_policy.';
+ALTER TABLE bmp.rib_prefix MODIFY COMMENT 'Current routes of one prefix on every router: bmp.rib_prefix(prefix = \'<addr>\', len = <n>). Pre- and post-policy rows: filter on is_post_policy.';
+ALTER TABLE bmp.rib_source_asn MODIFY COMMENT 'Current routes originated by one AS on every router: bmp.rib_source_asn(asn = <n>). Pre- and post-policy rows: filter on is_post_policy.';
+ALTER TABLE bmp.rib_current MODIFY COMMENT 'Current routes of every router (computes the whole state: prefer the parameterized views). Pre- and post-policy rows: filter on is_post_policy.';
