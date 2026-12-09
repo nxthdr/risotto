@@ -61,7 +61,7 @@ services:
       - redpanda
 
   redpanda:
-    image: redpandadata/redpanda:v26.3.1
+    image: redpandadata/redpanda:v26.3.2
     command: redpanda start --check=false --overprovisioned --smp 1 --memory 500M
     volumes:
       - ./config/redpanda/redpanda.yml:/etc/redpanda/redpanda.yaml:ro
