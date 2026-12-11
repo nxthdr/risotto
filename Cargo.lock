@@ -125,9 +125,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bgpkit-parser"
-version = "0.25.0"
+version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53e3030a6ddd6183832ab0c4ac2114f41af2004899ec44a416be3314c77b9a92"
+checksum = "94eab346c986fc56aa59b599c596dec133ac92db9e010f3781314c5fe0c5c203"
 dependencies = [
  "bitflags",
  "bytes",
