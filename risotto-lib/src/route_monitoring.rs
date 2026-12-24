@@ -246,6 +246,48 @@ fn extract_extended_communities(communities: &[MetaCommunity]) -> Vec<(u8, u8, V
                     bgpkit_parser::models::ExtendedCommunity::FlowSpecTrafficMarking(fs) => {
                         Some((type_byte, 0, vec![fs.dscp]))
                     }
+                    // RFC 8955 traffic-rate-packets: 2-octet AS + IEEE-754 rate
+                    bgpkit_parser::models::ExtendedCommunity::FlowSpecTrafficRatePackets(fs) => {
+                        Some((
+                            type_byte,
+                            0x0c,
+                            [
+                                fs.as_number.to_be_bytes().as_slice(),
+                                fs.rate_packets_per_sec.to_be_bytes().as_slice(),
+                            ]
+                            .concat(),
+                        ))
+                    }
+                    bgpkit_parser::models::ExtendedCommunity::FlowSpecRedirectIpv4(ec) => Some((
+                        type_byte,
+                        ec.subtype,
+                        [
+                            ec.global_admin.octets().as_slice(),
+                            ec.local_admin.as_slice(),
+                        ]
+                        .concat(),
+                    )),
+                    bgpkit_parser::models::ExtendedCommunity::FlowSpecRedirectFourOctetAs(ec) => {
+                        Some((
+                            type_byte,
+                            ec.subtype,
+                            [
+                                ec.global_admin.to_u32().to_be_bytes().as_slice(),
+                                ec.local_admin.as_slice(),
+                            ]
+                            .concat(),
+                        ))
+                    }
+                    // RFC 10085 redirect-to-IPv4: target address, C (copy) bit in the last octet
+                    bgpkit_parser::models::ExtendedCommunity::FlowSpecRedirectToIpv4(fs) => Some((
+                        type_byte,
+                        0x0c,
+                        [
+                            fs.target.octets().as_slice(),
+                            [0u8, u8::from(fs.copy)].as_slice(),
+                        ]
+                        .concat(),
+                    )),
                     // RFC 7432 MAC Mobility: flags (bit 0 = sticky), reserved, 4-octet sequence
                     bgpkit_parser::models::ExtendedCommunity::MacMobility(mm) => Some((
                         type_byte,
@@ -300,4 +342,54 @@ fn extract_large_communities(communities: &[MetaCommunity]) -> Vec<(u32, u32, u3
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    // Communities the parser decodes to dedicated types keep their on-wire type, subtype and value
+    #[test]
+    fn flowspec_extended_communities_keep_wire_bytes() {
+        let target = Ipv4Addr::new(192, 0, 2, 1);
+        let cases = [
+            (
+                ExtendedCommunity::FlowSpecTrafficRatePackets(FlowSpecTrafficRatePackets::new(
+                    64512, 500.0,
+                )),
+                (0x80, 0x0c, vec![0xfc, 0x00, 0x43, 0xfa, 0x00, 0x00]),
+            ),
+            (
+                ExtendedCommunity::FlowSpecRedirectIpv4(Ipv4AddrExtCommunity {
+                    subtype: 0x08,
+                    global_admin: target,
+                    local_admin: [0x00, 0x64],
+                }),
+                (0x81, 0x08, vec![192, 0, 2, 1, 0x00, 0x64]),
+            ),
+            (
+                ExtendedCommunity::FlowSpecRedirectFourOctetAs(FourOctetAsExtCommunity {
+                    subtype: 0x08,
+                    global_admin: Asn::new_32bit(0xfa56_ea01),
+                    local_admin: [0x00, 0x64],
+                }),
+                (0x82, 0x08, vec![0xfa, 0x56, 0xea, 0x01, 0x00, 0x64]),
+            ),
+            (
+                ExtendedCommunity::FlowSpecRedirectToIpv4(FlowSpecRedirectToIpv4 {
+                    target,
+                    copy: true,
+                }),
+                (0x01, 0x0c, vec![192, 0, 2, 1, 0x00, 0x01]),
+            ),
+        ];
+
+        for (community, expected) in cases {
+            assert_eq!(
+                extract_extended_communities(&[MetaCommunity::Extended(community)]),
+                vec![expected]
+            );
+        }
+    }
 }
