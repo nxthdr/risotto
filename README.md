@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="https://nxthdr.dev/risotto/logo.png" height="256" width="256" alt="Project Logo" />
-</p>
-
 # Risotto
 
 Risotto 😋 is a high-performance collector that processes BMP messages from routers and publishes updates to Kafka/Redpanda. This repository includes both the Risotto collector application and the Risotto library.
